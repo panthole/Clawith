@@ -51,6 +51,12 @@ services:
       PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
       # Password reset token lifetime in minutes (default: 30)
       PASSWORD_RESET_TOKEN_EXPIRE_MINUTES: ${PASSWORD_RESET_TOKEN_EXPIRE_MINUTES:-30}
+      # ── Local patches: AdsPower + Slack + VoiceCall bridge (Rishi pipeline) ──
+      ADSPOWER_API_URL: http://host.docker.internal:50325
+      SLACK_ADS_PROFILE_ID: ${SLACK_ADS_PROFILE_ID:-k14sfrmn}
+      VOICE_BRIDGE_URL: http://host.docker.internal:9878
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./backend:/app
       - ./backend/agent_data:/data/agents

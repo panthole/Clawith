@@ -218,8 +218,12 @@ async def lifespan(app: FastAPI):
                 import traceback
                 traceback.print_exception(type(exc), exc, exc.__traceback__)
 
+        # Local: TG long-poll daemon for Rishi pipeline (upstream doesn't have this)
+        from app.services.tg_polling_daemon import start_tg_polling_daemon
+
         for name, coro in [
             ("trigger_daemon", start_trigger_daemon()),
+            ("tg_polling", start_tg_polling_daemon()),
             ("feishu_ws", feishu_ws_manager.start_all()),
             ("dingtalk_stream", dingtalk_stream_manager.start_all()),
             ("wecom_stream", wecom_stream_manager.start_all()),
