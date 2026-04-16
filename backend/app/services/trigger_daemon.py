@@ -349,7 +349,7 @@ async def _check_new_agent_messages(trigger: AgentTrigger) -> bool:
                         ).where(
                             ChatSession.agent_id == trigger.agent_id,
                             ChatSession.user_id == target_user.id,
-                            ChatSession.source_channel.in_(["feishu", "slack", "discord"]),
+                            ChatSession.source_channel.in_(["feishu", "slack", "discord", "telegram"]),
                             ChatMessage.role == "user",
                             ChatMessage.created_at > since,
                         ).order_by(ChatMessage.created_at.desc()).limit(1)
@@ -361,7 +361,7 @@ async def _check_new_agent_messages(trigger: AgentTrigger) -> bool:
                             ChatSession, ChatMessage.conversation_id == sa_cast(ChatSession.id, SaString)
                         ).where(
                             ChatSession.agent_id == trigger.agent_id,
-                            ChatSession.source_channel.in_(["feishu", "slack", "discord"]),
+                            ChatSession.source_channel.in_(["feishu", "slack", "discord", "telegram"]),
                             ChatMessage.role == "user",
                             ChatMessage.created_at > since,
                         ).order_by(ChatMessage.created_at.desc()).limit(1)
@@ -511,6 +511,13 @@ async def _invoke_agent_for_triggers(agent_id: uuid.UUID, triggers: list[AgentTr
                     await _tc_db.commit()
             except Exception as e:
                 logger.warning(f"Failed to persist tool call for trigger session: {e}")
+
+        # Local (Rishi): ensure Slack xoxc token is fresh before LLM runs with Slack tools
+        try:
+            from app.services.slack_token_manager import ensure_valid_token
+            await ensure_valid_token(agent_id)
+        except Exception as _stm_err:
+            logger.warning(f"[TriggerDaemon] Slack token refresh failed for {agent.name}: {_stm_err}")
 
         reply = await call_llm(
             model=model,
