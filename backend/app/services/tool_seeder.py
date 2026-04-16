@@ -2057,10 +2057,55 @@ AGENTBAY_TOOLS = [
     },
 ]
 
+# ── Local: Voice Call Tools (Rishi pipeline) ────────────────────────────
+VOICE_CALL_TOOLS = [
+    {
+        "name": "join_voice_call",
+        "display_name": "Join Voice Call",
+        "description": "Join a Slack Huddle or Telegram voice call. Starts the voice bridge (ASR+LLM+TTS) on the host machine. Only one call at a time.",
+        "category": "communication",
+        "icon": "🎙",
+        "is_default": True,
+        "parameters_schema": {
+            "type": "object",
+            "properties": {
+                "system_prompt": {"type": "string", "description": "Custom system prompt for LLM during the call"},
+                "tts_voice": {"type": "string", "description": "TTS voice (e.g., '中文男', '中文女')"},
+            },
+        },
+        "config": {},
+        "config_schema": {},
+    },
+    {
+        "name": "leave_voice_call",
+        "display_name": "Leave Voice Call",
+        "description": "Leave the current voice call and restore audio devices.",
+        "category": "communication",
+        "icon": "📴",
+        "is_default": True,
+        "parameters_schema": {"type": "object", "properties": {}},
+        "config": {},
+        "config_schema": {},
+    },
+    {
+        "name": "voice_call_status",
+        "display_name": "Voice Call Status",
+        "description": "Check current voice call status (idle/active/error, uptime, state).",
+        "category": "communication",
+        "icon": "📊",
+        "is_default": True,
+        "parameters_schema": {"type": "object", "properties": {}},
+        "config": {},
+        "config_schema": {},
+    },
+]
+
 BUILTIN_TOOLS = [
     *BUILTIN_TOOLS,
-    # ── AgentBay Tools ──  
+    # ── AgentBay Tools ──
     *AGENTBAY_TOOLS,
+    # ── Local: Voice Call Tools ──
+    *VOICE_CALL_TOOLS,
 ]
 
 async def seed_builtin_tools():
