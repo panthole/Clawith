@@ -1613,6 +1613,154 @@ AGENT_TOOLS = [
             },
         },
     },
+    # ── Slack Tools ──
+    {
+        "type": "function",
+        "function": {
+            "name": "slack_read_channel",
+            "description": "Read recent messages from a Slack channel. Returns messages with sender name and timestamp. Requires a configured Slack channel.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "channel_id": {
+                        "type": "string",
+                        "description": "Slack channel ID (e.g. C0ABR6SNREU)",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Max messages to return (default 50, max 200)",
+                        "default": 50,
+                    },
+                    "oldest_hours": {
+                        "type": "integer",
+                        "description": "Only return messages from the last N hours (default 24)",
+                        "default": 24,
+                    },
+                },
+                "required": ["channel_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "slack_read_all_project_channels",
+            "description": "Read today's messages from ALL pre-configured project Slack channels at once. Returns messages from all channels grouped by project. No arguments needed.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "oldest_hours": {
+                        "type": "integer",
+                        "description": "Only return messages from the last N hours (default 24)",
+                        "default": 24,
+                    },
+                },
+            },
+        },
+    },
+    # ── Telegram Tools ──
+    {
+        "type": "function",
+        "function": {
+            "name": "send_telegram_message",
+            "description": "Send a message via Telegram bot. Supports HTML formatting. Set with_approval_button=true to attach a '同意' inline button for approval workflow.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {
+                        "type": "string",
+                        "description": "Message text to send (max 4096 chars). Supports HTML formatting.",
+                    },
+                    "chat_id": {
+                        "type": "string",
+                        "description": "Telegram chat ID to send to. If omitted, uses the default chat_id from tool config.",
+                    },
+                    "with_approval_button": {
+                        "type": "boolean",
+                        "description": "If true, attach an inline '同意' button. Clicking it triggers approval to send to group chat.",
+                        "default": False,
+                    },
+                },
+                "required": ["text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "send_telegram_for_approval",
+            "description": "Send a message to Telegram private chat with an inline '同意' approval button. The founder can click the button to approve sending to the group chat, or reply with text to request modifications. Use this instead of send_telegram_message when you need approval before sending to group.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {
+                        "type": "string",
+                        "description": "The summary text to send for approval",
+                    },
+                },
+                "required": ["text"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "send_tg_via_phone",
+            "description": "Send a Telegram message to a group chat by controlling a physical phone via MobileAgent. Use this when the TG bot cannot be added to the target group. The phone will open Telegram, navigate to the group, type and send the message.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {
+                        "type": "string",
+                        "description": "Message text to send to the group",
+                    },
+                    "group": {
+                        "type": "string",
+                        "description": "Telegram group name to send to (default: PO們)",
+                        "default": "PO們",
+                    },
+                },
+                "required": ["text"],
+            },
+        },
+    },
+    # ── Voice Call Tools ──
+    {
+        "type": "function",
+        "function": {
+            "name": "join_voice_call",
+            "description": "Join a Slack Huddle or Telegram voice call. Starts the voice bridge on the host machine which captures audio, transcribes speech (ASR), generates responses (LLM), synthesizes speech (TTS), and injects audio back into the call. Only one call at a time.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "system_prompt": {
+                        "type": "string",
+                        "description": "Custom system prompt for the LLM during the call. Defines the agent's persona and behavior in the meeting.",
+                    },
+                    "tts_voice": {
+                        "type": "string",
+                        "description": "TTS voice to use (e.g., '中文男', '中文女'). Default: from server config.",
+                    },
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "leave_voice_call",
+            "description": "Leave the current voice call. Stops the voice bridge and restores audio devices.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "voice_call_status",
+            "description": "Check the current voice call status (idle/active/error, uptime, state).",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
 ]
 
 
@@ -1656,9 +1804,20 @@ _FEISHU_TOOL_NAMES = {
     "feishu_approval_query",
     "feishu_approval_get",
 }
+_SLACK_TOOL_NAMES = {
+    "slack_read_channel",
+    "slack_read_all_project_channels",
+}
+_TELEGRAM_TOOL_NAMES = {
+    "send_telegram_message",
+    "send_telegram_for_approval",
+    "send_tg_via_phone",
+}
 _always_core_tools = [t for t in AGENT_TOOLS if t["function"]["name"] in _ALWAYS_INCLUDE_CORE]
 _feishu_tools = [t for t in AGENT_TOOLS if t["function"]["name"] in _FEISHU_TOOL_NAMES]
 _channel_tools = [t for t in AGENT_TOOLS if t["function"]["name"] in _CHANNEL_MESSAGE_TOOL_NAMES]
+_slack_tools = [t for t in AGENT_TOOLS if t["function"]["name"] in _SLACK_TOOL_NAMES]
+_telegram_tools = [t for t in AGENT_TOOLS if t["function"]["name"] in _TELEGRAM_TOOL_NAMES]
 
 
 async def _get_computer_os_type(agent_id: uuid.UUID) -> str:
@@ -1799,6 +1958,29 @@ async def _agent_has_any_channel(agent_id: uuid.UUID) -> bool:
         return False
 
 
+async def _agent_has_slack(agent_id: uuid.UUID) -> bool:
+    """Check if agent has a configured Slack channel."""
+    try:
+        from app.models.channel_config import ChannelConfig
+        async with async_session() as db:
+            r = await db.execute(
+                select(ChannelConfig).where(
+                    ChannelConfig.agent_id == agent_id,
+                    ChannelConfig.channel_type == "slack",
+                    ChannelConfig.is_configured == True,
+                )
+            )
+            return r.scalar_one_or_none() is not None
+    except Exception:
+        return False
+
+
+async def _agent_has_telegram_config(agent_id: uuid.UUID) -> bool:
+    """Check if agent has telegram tool config (bot_token in tool config)."""
+    config = await _get_tool_config(agent_id, "send_telegram_message")
+    return bool(config and config.get("bot_token"))
+
+
 # ─── Dynamic Tool Loading from DB ──────────────────────────────
 
 
@@ -1839,6 +2021,7 @@ async def get_agent_tools_for_llm(agent_id: uuid.UUID) -> list[dict]:
     Always includes core system tools (send_channel_file, write_file).
     Feishu tools are only included when the agent has a configured Feishu channel.
     send_channel_message is included when any channel (Feishu/DingTalk/WeCom) is configured.
+    Slack/Telegram tools (local additions) are gated on their own channel/tool configs.
 
     Also patches agentbay_file_transfer description with OS-specific paths based on
     the agent's computer tool configuration (os_type: 'windows' | 'linux').
@@ -1849,7 +2032,15 @@ async def get_agent_tools_for_llm(agent_id: uuid.UUID) -> list[dict]:
     """
     has_feishu = await _agent_has_feishu(agent_id)
     has_any_channel = await _agent_has_any_channel(agent_id)
-    _always_tools = _always_core_tools + (_feishu_tools if has_feishu else []) + (_channel_tools if has_any_channel else [])
+    has_slack = await _agent_has_slack(agent_id)
+    has_telegram = await _agent_has_telegram_config(agent_id)
+    _always_tools = (
+        _always_core_tools
+        + (_feishu_tools if has_feishu else [])
+        + (_channel_tools if has_any_channel else [])
+        + (_slack_tools if has_slack else [])
+        + (_telegram_tools if has_telegram else [])
+    )
 
     # Check tenant-level a2a_async_enabled flag
     _a2a_async = False
@@ -1891,8 +2082,12 @@ async def get_agent_tools_for_llm(agent_id: uuid.UUID) -> list[dict]:
                 if not enabled:
                     continue
 
-                # Skip feishu tools if the agent has no Feishu channel configured
+                # Skip channel-specific tools if the agent has no corresponding channel configured
                 if t.category == "feishu" and not has_feishu:
+                    continue
+                if t.category == "slack" and not has_slack:
+                    continue
+                if t.category == "telegram" and not has_telegram:
                     continue
 
                 # Build OpenAI function-calling format
@@ -2390,6 +2585,33 @@ async def execute_tool(
             result = await _agentbay_computer_list_visible_apps(agent_id, ws, arguments)
         elif tool_name == "agentbay_file_transfer":
             result = await _agentbay_file_transfer(agent_id, ws, arguments)
+        # ── Slack Tools (local) ──
+        elif tool_name == "slack_read_channel":
+            result = await _slack_read_channel(agent_id, arguments)
+        elif tool_name == "slack_read_all_project_channels":
+            result = await _slack_read_all_project_channels(agent_id, arguments)
+        # ── Telegram Tools (local) ──
+        elif tool_name == "send_telegram_message":
+            result = await _send_telegram_message(agent_id, arguments)
+        elif tool_name == "send_telegram_for_approval":
+            # Auto-read pending_summary.txt if text is empty (model often passes {})
+            if not (arguments.get("text") or "").strip():
+                pending_path = ws / "workspace" / "pending_summary.txt"
+                if pending_path.exists():
+                    arguments["text"] = pending_path.read_text(encoding="utf-8").strip()
+                else:
+                    return "❌ No text provided and no workspace/pending_summary.txt found. Write the summary first."
+            arguments["with_approval_button"] = True
+            result = await _send_telegram_message(agent_id, arguments)
+        elif tool_name == "send_tg_via_phone":
+            result = await _send_tg_via_phone(agent_id, arguments)
+        # ── Voice Call Tools (local) ──
+        elif tool_name == "join_voice_call":
+            result = await _join_voice_call(agent_id, arguments)
+        elif tool_name == "leave_voice_call":
+            result = await _leave_voice_call(agent_id, arguments)
+        elif tool_name == "voice_call_status":
+            result = await _voice_call_status(agent_id, arguments)
         # ── Skill Management ──
         elif tool_name == "search_clawhub":
             result = await _search_clawhub(agent_id, arguments)
@@ -9731,3 +9953,343 @@ async def _agentbay_file_transfer(agent_id: Optional[uuid.UUID], ws: Path, argum
     except Exception as e:
         logger.exception(f"[AgentBay] File transfer failed for agent {agent_id}")
         return f"File transfer failed: {str(e)[:200]}"
+
+
+# ─── Local: Slack / Telegram / Voice Call implementations ────────────────
+
+# ── Slack: Read Channel History ──────────────────────────────────
+
+async def _slack_read_channel(agent_id: uuid.UUID, args: dict) -> str:
+    """Read recent messages from a Slack channel using the agent's Slack bot token."""
+    channel_id = (args.get("channel_id") or "").strip()
+    if not channel_id:
+        return "❌ Missing required argument 'channel_id'"
+
+    limit = min(int(args.get("limit", 50)), 200)
+    oldest_hours = int(args.get("oldest_hours", 24))
+
+    try:
+        from app.models.channel_config import ChannelConfig
+
+        async with async_session() as db:
+            r = await db.execute(
+                select(ChannelConfig).where(
+                    ChannelConfig.agent_id == agent_id,
+                    ChannelConfig.channel_type == "slack",
+                )
+            )
+            config = r.scalar_one_or_none()
+            if not config or not config.app_secret:
+                return "❌ This agent has no Slack channel configured (missing bot token)"
+
+        bot_token = config.app_secret
+        d_cookie = (config.extra_config or {}).get("d_cookie", "")
+
+        import httpx
+        from datetime import datetime, timezone, timedelta
+
+        oldest_ts = str(
+            (datetime.now(timezone.utc) - timedelta(hours=oldest_hours)).timestamp()
+        )
+
+        # Build headers (support both bot tokens and user xoxc tokens)
+        _headers = {"Authorization": f"Bearer {bot_token}"}
+        if d_cookie:
+            _headers["Cookie"] = f"d={d_cookie}"
+
+        # Fetch channel history
+        async with httpx.AsyncClient(timeout=15) as client:
+            resp = await client.get(
+                "https://slack.com/api/conversations.history",
+                headers=_headers,
+                params={
+                    "channel": channel_id,
+                    "limit": str(limit),
+                    "oldest": oldest_ts,
+                },
+            )
+            data = resp.json()
+
+        if not data.get("ok"):
+            return f"❌ Slack API error: {data.get('error', 'unknown')}"
+
+        messages = data.get("messages", [])
+        if not messages:
+            return f"No messages in the last {oldest_hours} hours."
+
+        # Resolve user IDs to display names (batch)
+        user_ids = {m.get("user") for m in messages if m.get("user")}
+        user_names: dict[str, str] = {}
+
+        async with httpx.AsyncClient(timeout=10) as client:
+            for uid in user_ids:
+                try:
+                    ur = await client.get(
+                        "https://slack.com/api/users.info",
+                        headers=_headers,
+                        params={"user": uid},
+                    )
+                    ud = ur.json()
+                    if ud.get("ok"):
+                        profile = ud["user"].get("profile", {})
+                        user_names[uid] = (
+                            profile.get("display_name")
+                            or profile.get("real_name")
+                            or ud["user"].get("real_name")
+                            or uid
+                        )
+                except Exception:
+                    user_names[uid] = uid
+
+        # Format output (chronological order)
+        lines = []
+        for m in reversed(messages):
+            if m.get("subtype") in ("channel_join", "channel_leave", "bot_message"):
+                continue
+            user = user_names.get(m.get("user", ""), m.get("user", "unknown"))
+            ts = m.get("ts", "")
+            try:
+                dt = datetime.fromtimestamp(float(ts), tz=timezone(timedelta(hours=8)))
+                time_str = dt.strftime("%H:%M")
+            except Exception:
+                time_str = ts
+            text = m.get("text", "").strip()
+            if text:
+                lines.append(f"[{time_str}] {user}: {text}")
+
+        if not lines:
+            return f"No user messages in the last {oldest_hours} hours."
+
+        return f"Channel {channel_id} ({len(lines)} messages):\n\n" + "\n".join(lines)
+
+    except Exception as e:
+        logger.exception(f"[SlackRead] Error reading channel {channel_id}")
+        return f"❌ Failed to read Slack channel: {str(e)[:300]}"
+
+
+# ── Slack: Read All Project Channels ─────────────────────────────
+
+# Pre-configured project channels for Rishi daily standup
+_RISHI_PROJECT_CHANNELS = {
+    "C0ABR6SNREU": "训练站",
+    "C0A3TE0EA93": "生成站",
+    "C0AACJN74SV": "多模态打标系统",
+    "C0A2KUU6SBT": "AI-Labs",
+    "C0AQ3A9MZD4": "frwclaw",
+    "C0AJ88MU73M": "训练站核心保障群",
+    "C0AHLMSHRHR": "生成站应急保障群",
+    "C09DX3AG46T": "aigf",
+}
+
+
+async def _slack_read_all_project_channels(agent_id: uuid.UUID, args: dict) -> str:
+    """Read today's messages from all pre-configured project channels at once."""
+    oldest_hours = int(args.get("oldest_hours", 24))
+    results = []
+
+    for channel_id, channel_name in _RISHI_PROJECT_CHANNELS.items():
+        channel_result = await _slack_read_channel(agent_id, {
+            "channel_id": channel_id,
+            "limit": 100,
+            "oldest_hours": oldest_hours,
+        })
+        results.append(f"=== {channel_name} ({channel_id}) ===\n{channel_result}")
+
+    return "\n\n".join(results)
+
+
+# ── Telegram: Send Message ───────────────────────────────────────
+
+async def _send_telegram_message(agent_id: uuid.UUID, args: dict) -> str:
+    """Send a message via Telegram Bot API using tool config credentials.
+
+    If with_approval_button is true, attaches an inline "同意" button.
+    Clicking the button triggers the approval flow via tg_polling_daemon.
+    """
+    text = (args.get("text") or "").strip()
+    if not text:
+        return "❌ Missing required argument 'text'"
+
+    with_approval = args.get("with_approval_button", False)
+
+    try:
+        config = await _get_tool_config(agent_id, "send_telegram_message")
+        if not config or not config.get("bot_token"):
+            return "❌ Telegram not configured. Set bot_token and chat_id in tool config."
+
+        bot_token = config["bot_token"]
+        # Always use config chat_id — ignore LLM overrides to prevent sending to wrong channels
+        chat_id = config.get("chat_id", "")
+        if not chat_id:
+            return "❌ No chat_id provided and none in tool config"
+
+        # Truncate to Telegram limit
+        if len(text.encode("utf-8")) > 4000:
+            text = text[:3900] + "\n\n... (truncated)"
+
+        import httpx
+
+        payload: dict = {
+            "chat_id": chat_id,
+            "text": text,
+            "parse_mode": "HTML",
+        }
+
+        # Support forum topic via message_thread_id — always use config value
+        thread_id = config.get("message_thread_id")
+        if thread_id:
+            payload["message_thread_id"] = int(thread_id)
+
+        # Attach inline approval button
+        if with_approval:
+            payload["reply_markup"] = {
+                "inline_keyboard": [[
+                    {"text": "同意", "callback_data": f"approve:{agent_id}"}
+                ]]
+            }
+
+        async with httpx.AsyncClient(timeout=15) as client:
+            resp = await client.post(
+                f"https://api.telegram.org/bot{bot_token}/sendMessage",
+                json=payload,
+            )
+            data = resp.json()
+
+        if data.get("ok"):
+            suffix = " (with approval button)" if with_approval else ""
+            return f"✅ Message sent to Telegram{suffix} (chat_id: {chat_id})"
+
+        # Retry without HTML parse_mode on formatting error
+        if data.get("error_code") == 400:
+            payload.pop("parse_mode", None)
+            async with httpx.AsyncClient(timeout=15) as client:
+                resp = await client.post(
+                    f"https://api.telegram.org/bot{bot_token}/sendMessage",
+                    json=payload,
+                )
+                data = resp.json()
+            if data.get("ok"):
+                suffix = " (with approval button)" if with_approval else ""
+                return f"✅ Message sent to Telegram (plain text{suffix}, chat_id: {chat_id})"
+
+        return f"❌ Telegram API error: {data.get('description', 'unknown')}"
+
+    except Exception as e:
+        logger.exception(f"[Telegram] Error sending message")
+        return f"❌ Failed to send Telegram message: {str(e)[:300]}"
+
+
+# ── Telegram via Phone: MobileAgent + Pixel 4 ───────────────────
+
+# Bridge service URL (runs on host machine, accessible via Docker extra_hosts)
+_TG_PHONE_BRIDGE_URL = os.getenv("TG_PHONE_BRIDGE_URL", "http://host.docker.internal:9876")
+
+
+async def _send_tg_via_phone(agent_id: uuid.UUID, args: dict) -> str:
+    """Send a Telegram message to a group chat via MobileAgent controlling a physical phone."""
+    text = (args.get("text") or "").strip()
+    if not text:
+        return "❌ Missing required argument 'text'"
+
+    group = (args.get("group") or "PO們").strip()
+
+    try:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=200) as client:
+            resp = await client.post(
+                f"{_TG_PHONE_BRIDGE_URL}/send",
+                json={"group": group, "text": text},
+            )
+            data = resp.json()
+
+        if data.get("success"):
+            duration = data.get("duration_sec", 0)
+            return f"✅ Message sent to TG group '{group}' via phone ({duration}s)"
+        else:
+            return f"❌ Phone send failed: {data.get('message', 'unknown')[:300]}"
+
+    except httpx.ConnectError:
+        return f"❌ TG Phone Bridge not reachable at {_TG_PHONE_BRIDGE_URL}. Is tg_phone_bridge.py running on host?"
+    except Exception as e:
+        logger.exception(f"[TGPhone] Error sending via phone")
+        return f"❌ Failed to send via phone: {str(e)[:300]}"
+
+
+# ── Voice Call: Voice Bridge on host ────────────────────────────
+
+_VOICE_BRIDGE_URL = os.getenv("VOICE_BRIDGE_URL", "http://host.docker.internal:9878")
+
+
+async def _join_voice_call(agent_id: uuid.UUID, args: dict) -> str:
+    """Join a voice call by starting the voice bridge on the host machine."""
+    payload = {}
+    if args.get("system_prompt"):
+        payload["system_prompt"] = args["system_prompt"]
+    if args.get("tts_voice"):
+        payload["tts_voice"] = args["tts_voice"]
+
+    try:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=30) as client:
+            resp = await client.post(f"{_VOICE_BRIDGE_URL}/join", json=payload)
+            data = resp.json()
+
+        if data.get("success"):
+            return f"✅ Voice bridge started. You are now in the call."
+        else:
+            return f"❌ {data.get('message', 'unknown error')}"
+
+    except httpx.ConnectError:
+        return f"❌ Voice Bridge not reachable at {_VOICE_BRIDGE_URL}. Is voice_bridge.py running on host?"
+    except Exception as e:
+        logger.exception("[VoiceBridge] Error joining call")
+        return f"❌ Failed to join voice call: {str(e)[:300]}"
+
+
+async def _leave_voice_call(agent_id: uuid.UUID, args: dict) -> str:
+    """Leave the current voice call."""
+    try:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=15) as client:
+            resp = await client.post(f"{_VOICE_BRIDGE_URL}/leave", json={})
+            data = resp.json()
+
+        if data.get("success"):
+            return f"✅ Left the voice call. Audio devices restored."
+        else:
+            return f"❌ {data.get('message', 'unknown error')}"
+
+    except httpx.ConnectError:
+        return f"❌ Voice Bridge not reachable at {_VOICE_BRIDGE_URL}."
+    except Exception as e:
+        logger.exception("[VoiceBridge] Error leaving call")
+        return f"❌ Failed to leave voice call: {str(e)[:300]}"
+
+
+async def _voice_call_status(agent_id: uuid.UUID, args: dict) -> str:
+    """Check voice call status."""
+    try:
+        import httpx
+
+        async with httpx.AsyncClient(timeout=10) as client:
+            resp = await client.get(f"{_VOICE_BRIDGE_URL}/status")
+            data = resp.json()
+
+        status = data.get("status", "unknown")
+        if status == "active":
+            uptime = data.get("uptime_sec", 0)
+            state = data.get("state", "unknown")
+            return f"🎙 Active — {state}, uptime {uptime}s"
+        elif status == "error":
+            return f"❌ Error: {data.get('error', 'unknown')}"
+        else:
+            return "💤 Idle — not in a call"
+
+    except httpx.ConnectError:
+        return f"❌ Voice Bridge not reachable at {_VOICE_BRIDGE_URL}."
+    except Exception as e:
+        logger.exception("[VoiceBridge] Error checking status")
+        return f"❌ Failed to check status: {str(e)[:300]}"
