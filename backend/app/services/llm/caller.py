@@ -398,8 +398,19 @@ async def call_llm(
             await client.close()
             return response.content or "[LLM returned empty content]"
 
+        # Local: filter out empty-name tool_calls (OpenRouter compat —
+        # some providers return tool_calls with function.name=="" which
+        # breaks the execution loop; treat that round as a final response).
+        valid_tool_calls = [tc for tc in response.tool_calls if (tc.get("function") or {}).get("name")]
+        if not valid_tool_calls:
+            logger.warning(f"[LLM] Round {round_i+1}: all {len(response.tool_calls)} tool_call(s) had empty names (OpenRouter quirk?), treating as final response")
+            if agent_id and _accumulated_tokens > 0:
+                await record_token_usage(agent_id, _accumulated_tokens)
+            await client.close()
+            return response.content or "[LLM returned empty content]"
+
         # Execute tool calls
-        logger.info(f"[LLM] Round {round_i+1}: {len(response.tool_calls)} tool call(s)")
+        logger.info(f"[LLM] Round {round_i+1}: {len(valid_tool_calls)} tool call(s) (filtered from {len(response.tool_calls)})")
 
         # Add assistant message with tool calls
         api_messages.append(LLMMessage(
@@ -409,13 +420,13 @@ async def call_llm(
                 "id": tc["id"],
                 "type": "function",
                 "function": tc["function"],
-            } for tc in response.tool_calls],
+            } for tc in valid_tool_calls],
             reasoning_content=response.reasoning_content,
         ))
 
         full_reasoning_content = response.reasoning_content or ""
 
-        for tc in response.tool_calls:
+        for tc in valid_tool_calls:
             tool_error = await _process_tool_call(
                 tc=tc,
                 api_messages=api_messages,
@@ -734,6 +745,15 @@ async def call_agent_llm_with_tools(
                     await client.close()
                     return response.content or "[Empty response]", True
 
+                # Local: OpenRouter-compat empty-name filter
+                valid_tool_calls = [tc for tc in response.tool_calls if (tc.get("function") or {}).get("name")]
+                if not valid_tool_calls:
+                    logger.warning(f"[LLM-failover] all {len(response.tool_calls)} tool_call(s) had empty names, treating as final response")
+                    if agent_id and _accumulated_tokens > 0:
+                        await record_token_usage(agent_id, _accumulated_tokens)
+                    await client.close()
+                    return response.content or "[Empty response]", True
+
                 # Execute tool calls
                 api_messages.append(LLMMessage(
                     role="assistant",
@@ -742,11 +762,11 @@ async def call_agent_llm_with_tools(
                         "id": tc["id"],
                         "type": "function",
                         "function": tc["function"],
-                    } for tc in response.tool_calls],
+                    } for tc in valid_tool_calls],
                     reasoning_content=response.reasoning_content,
                 ))
 
-                for tc in response.tool_calls:
+                for tc in valid_tool_calls:
                     fn = tc["function"]
                     tool_name = fn["name"]
                     raw_args = fn.get("arguments", "{}")
