@@ -33,6 +33,14 @@ ADSPOWER_API = os.getenv(
 )
 SLACK_ADS_PROFILE_ID = os.getenv("SLACK_ADS_PROFILE_ID", "")
 
+# CDP debug ports are bound to the host's loopback (127.0.0.1 on the Mac).
+# Inside Docker we must reach them via the same host that serves the AdsPower
+# API (typically host.docker.internal), NOT the container's own 127.0.0.1.
+def _adspower_host() -> str:
+    from urllib.parse import urlparse
+    return urlparse(ADSPOWER_API).hostname or "127.0.0.1"
+ADSPOWER_HOST = _adspower_host()
+
 # JS to extract xoxc token and d cookie from a loaded Slack page
 _EXTRACT_TOKEN_JS = """
 (async () => {
@@ -55,15 +63,15 @@ _EXTRACT_TOKEN_JS = """
             result.team = window.boot_data.team_id;
         }
 
-        // Method 3: localStorage
+        // Method 3: localStorage — regex match for xoxc- anywhere in the value
+        // (modern Slack stores it inside localConfig_v2 JSON, not as bare value)
         if (!result.xoxc) {
             for (let i = 0; i < localStorage.length; i++) {
                 const key = localStorage.key(i);
                 const val = localStorage.getItem(key);
-                if (val && val.startsWith('xoxc-')) {
-                    result.xoxc = val;
-                    break;
-                }
+                if (!val) continue;
+                const m = val.match(/xoxc-[A-Za-z0-9-]+/);
+                if (m) { result.xoxc = m[0]; break; }
             }
         }
 
@@ -141,8 +149,10 @@ async def _cdp_evaluate(debug_port: int, expression: str, timeout: float = 15) -
     import websockets
 
     # Get page targets
+    # Chrome CDP requires Host: localhost or IP — override since we route via host.docker.internal
+    cdp_headers = {"Host": f"localhost:{debug_port}"}
     async with httpx.AsyncClient(timeout=10) as client:
-        resp = await client.get(f"http://127.0.0.1:{debug_port}/json")
+        resp = await client.get(f"http://{ADSPOWER_HOST}:{debug_port}/json", headers=cdp_headers)
         targets = resp.json()
 
     # Find the Slack page target
@@ -162,9 +172,11 @@ async def _cdp_evaluate(debug_port: int, expression: str, timeout: float = 15) -
     if not page_target:
         raise RuntimeError("No page target found in browser")
 
-    ws_url = page_target["webSocketDebuggerUrl"]
+    ws_url = page_target["webSocketDebuggerUrl"].replace("ws://127.0.0.1:", f"ws://{ADSPOWER_HOST}:").replace("ws://localhost:", f"ws://{ADSPOWER_HOST}:")
 
-    async with websockets.connect(ws_url) as ws:
+    # Chrome remote debugging: must keep Host=localhost (DNS rebinding protection),
+    # but MUST NOT send an Origin header (allowlist excludes ws/http origins by default).
+    async with websockets.connect(ws_url, additional_headers={"Host": f"localhost:{debug_port}"}) as ws:
         msg = json.dumps({
             "id": 1,
             "method": "Runtime.evaluate",
@@ -183,6 +195,32 @@ async def _cdp_evaluate(debug_port: int, expression: str, timeout: float = 15) -
             if resp_data.get("id") == 1:
                 result = resp_data.get("result", {}).get("result", {})
                 return result.get("value", "")
+
+
+async def _cdp_get_d_cookie(debug_port: int) -> Optional[str]:
+    """Fetch the HttpOnly Slack d= cookie via CDP Network.getCookies."""
+    import websockets
+    cdp_headers = {"Host": f"localhost:{debug_port}"}
+    async with httpx.AsyncClient(timeout=10) as client:
+        targets = (await client.get(f"http://{ADSPOWER_HOST}:{debug_port}/json", headers=cdp_headers)).json()
+    page_target = next((t for t in targets if t.get("type") == "page" and "slack.com" in t.get("url","")), None)
+    if not page_target:
+        page_target = next((t for t in targets if t.get("type") == "page"), None)
+    if not page_target:
+        return None
+    ws_url = page_target["webSocketDebuggerUrl"].replace("ws://127.0.0.1:", f"ws://{ADSPOWER_HOST}:").replace("ws://localhost:", f"ws://{ADSPOWER_HOST}:")
+    async with websockets.connect(ws_url, additional_headers={"Host": f"localhost:{debug_port}"}) as ws:
+        await ws.send(json.dumps({"id": 100, "method": "Network.enable"}))
+        while True:
+            r = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+            if r.get("id") == 100: break
+        await ws.send(json.dumps({"id": 101, "method": "Network.getCookies",
+                                  "params": {"urls": ["https://slack.com", "https://app.slack.com"]}}))
+        while True:
+            r = json.loads(await asyncio.wait_for(ws.recv(), timeout=10))
+            if r.get("id") == 101: break
+    cookies = r.get("result", {}).get("cookies", [])
+    return next((c["value"] for c in cookies if c.get("name") == "d"), None)
 
 
 async def check_token(token: str, d_cookie: str = "") -> bool:
@@ -231,7 +269,7 @@ async def refresh_token(agent_id: UUID) -> tuple[str, str]:
         # Navigate to Slack if not already there
         try:
             async with httpx.AsyncClient(timeout=10) as client:
-                resp = await client.get(f"http://127.0.0.1:{debug_port}/json")
+                resp = await client.get(f"http://{ADSPOWER_HOST}:{debug_port}/json", headers={"Host": f"localhost:{debug_port}"})
                 targets = resp.json()
 
             slack_found = any("slack.com" in t.get("url", "") for t in targets if t.get("type") == "page")
@@ -239,9 +277,9 @@ async def refresh_token(agent_id: UUID) -> tuple[str, str]:
                 # Navigate the first page to Slack
                 page_target = next((t for t in targets if t.get("type") == "page"), None)
                 if page_target:
-                    ws_target = page_target["webSocketDebuggerUrl"]
+                    ws_target = page_target["webSocketDebuggerUrl"].replace("ws://127.0.0.1:", f"ws://{ADSPOWER_HOST}:").replace("ws://localhost:", f"ws://{ADSPOWER_HOST}:")
                     import websockets
-                    async with websockets.connect(ws_target) as ws:
+                    async with websockets.connect(ws_target, additional_headers={"Host": f"localhost:{debug_port}"}) as ws:
                         await ws.send(json.dumps({
                             "id": 1,
                             "method": "Page.navigate",
@@ -252,12 +290,20 @@ async def refresh_token(agent_id: UUID) -> tuple[str, str]:
         except Exception as nav_err:
             logger.warning(f"[SlackToken] Navigation check error: {nav_err}")
 
-        # Extract tokens
+        # Extract xoxc token from page JS
         raw_result = await _cdp_evaluate(debug_port, _EXTRACT_TOKEN_JS)
         result = json.loads(raw_result) if isinstance(raw_result, str) else raw_result
 
         xoxc = result.get("xoxc", "")
         d_cookie = result.get("d_cookie", "")
+
+        # Modern Slack: d cookie is HttpOnly (not visible to document.cookie).
+        # Use CDP Network.getCookies as the authoritative source.
+        if not d_cookie:
+            try:
+                d_cookie = await _cdp_get_d_cookie(debug_port) or ""
+            except Exception as cerr:
+                logger.warning(f"[SlackToken] CDP Network.getCookies failed: {cerr}")
 
         if not xoxc:
             raise RuntimeError(
